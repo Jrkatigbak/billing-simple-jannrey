@@ -3,6 +3,7 @@ name: PHP checks
 on:
   push:
     branches:
+      - main
       - feature/multi-email-logs
   pull_request:
 
