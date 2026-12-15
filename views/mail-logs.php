@@ -62,3 +62,8 @@
         </tbody>
     </table>
 </div>
+<?php if ($hasMoreMailLogs && $mailLogs): ?>
+    <p class="mail-log-next">
+        <a class="button" href="?mail_logs&amp;before=<?= (int) $mailLogs[count($mailLogs) - 1]['id'] ?>">Older entries</a>
+    </p>
+<?php endif; ?>
