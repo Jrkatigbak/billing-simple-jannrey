@@ -471,6 +471,9 @@ h1,
   margin-bottom: 14px;
 }
 
+.item form {
+  width: min(100%, 480px);
+}
 .mail-log-table {
   min-width: 880px;
 }
