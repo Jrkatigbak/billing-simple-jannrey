@@ -511,3 +511,6 @@ h1,
   overflow-wrap: anywhere;
   color: #822b26;
 }
+.mail-log-next {
+  margin-top: 16px;
+}
