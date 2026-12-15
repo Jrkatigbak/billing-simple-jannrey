@@ -261,9 +261,16 @@ elseif ($loan):
     )->fetchAll();
     $view = 'statement.php';
 elseif ($admin && isset($_GET['mail_logs'])):
+    $before = filter_var($_GET['before'] ?? null, FILTER_VALIDATE_INT);
+    $before = $before !== false && $before > 0 ? $before : null;
     $mailLogs = query(
-        'SELECT j.*,l.title,c.name FROM mail_jobs j JOIN loans l ON l.id=j.loan JOIN clients c ON c.id=l.client ORDER BY j.id DESC LIMIT 200'
+        'SELECT j.*,l.title,c.name FROM mail_jobs j JOIN loans l ON l.id=j.loan JOIN clients c ON c.id=l.client WHERE (? IS NULL OR j.id<?) ORDER BY j.id DESC LIMIT 101',
+        [$before, $before]
     )->fetchAll();
+    $hasMoreMailLogs = count($mailLogs) > 100;
+    if ($hasMoreMailLogs) {
+        array_pop($mailLogs);
+    }
     $view = 'mail-logs.php';
 elseif (isset($_GET['clients'])):
     $clients = query(
