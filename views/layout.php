@@ -23,6 +23,7 @@
                         <a href="./">Loans</a>
                         <a href="?clients">Clients</a>
                         <a href="?settings">Email settings</a>
+                        <a href="?mail_logs">Email logs</a>
                     </nav>
                     <form class="right" method="post">
                         <?php renderFormFields('logout'); ?>

@@ -470,3 +470,47 @@ h1,
   object-fit: contain;
   margin-bottom: 14px;
 }
+
+.item form {
+  width: min(100%, 480px);
+}
+.mail-log-table {
+  min-width: 880px;
+}
+.mail-log-table td {
+  vertical-align: top;
+}
+.mail-log-table small {
+  margin-top: 4px;
+}
+.mail-state {
+  display: inline-block;
+  border-radius: 20px;
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.mail-state-sent {
+  background: #def1e8;
+  color: #276446;
+}
+.mail-state-failed {
+  background: #ffe7e5;
+  color: #822b26;
+}
+.mail-state-pending {
+  background: #fbefda;
+  color: #795317;
+}
+.mail-state-cancelled {
+  background: #eeedf2;
+  color: #625d72;
+}
+.mail-error {
+  max-width: 240px;
+  overflow-wrap: anywhere;
+  color: #822b26;
+}
+.mail-log-next {
+  margin-top: 16px;
+}

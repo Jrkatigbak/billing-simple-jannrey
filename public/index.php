@@ -35,12 +35,17 @@ if ($public) {
     if ($loan && isset($_GET['verify']) && is_string($_GET['verify'])) {
         $verification = query('SELECT * FROM email_verifications WHERE client=?', [$loan['client']])->fetch();
         if ($verification && $verification['expires_at'] >= time() && hash_equals($verification['token_hash'], hash('sha256', $_GET['verify']))) {
-            db()->beginTransaction();
-            query('UPDATE clients SET email=? WHERE id=?', [$verification['email'], $loan['client']]);
-            query('UPDATE mail_jobs SET state="cancelled" WHERE loan IN (SELECT id FROM loans WHERE client=?) AND state="pending" AND recipient<>?', [$loan['client'], $verification['email']]);
-            query('DELETE FROM email_verifications WHERE client=?', [$loan['client']]);
-            db()->commit();
-            $notice = 'Your notification email is confirmed.';
+            try {
+                $existing = query('SELECT email FROM clients WHERE id=?', [$loan['client']])->fetchColumn();
+                $emails = customerEmails(trim((string) $existing . ',' . $verification['email'], ','));
+                db()->beginTransaction();
+                query('UPDATE clients SET email=? WHERE id=?', [$emails, $loan['client']]);
+                query('DELETE FROM email_verifications WHERE client=?', [$loan['client']]);
+                db()->commit();
+                $notice = 'Your notification email is confirmed.';
+            } catch (DomainException $exception) {
+                $error = $exception->getMessage();
+            }
         } else {
             $error = 'This confirmation link has expired or was already used.';
         }
@@ -117,13 +122,14 @@ if ($public) {
                 redirectTo();
             }
             if ($operation === 'client') {
-                query('INSERT INTO clients(name,email) VALUES(?,?)', [labelText(field('name')), customerEmail(field('email'))]);
+                query('INSERT INTO clients(name,email) VALUES(?,?)', [labelText(field('name')), customerEmails(field('email'))]);
                 redirectTo('?clients');
             }
             if ($operation === 'client_email') {
-                $email = customerEmail(field('email'));
-                query('UPDATE clients SET email=? WHERE id=?', [$email, (int) field('id')]);
-                query('UPDATE mail_jobs SET state="cancelled" WHERE loan IN (SELECT id FROM loans WHERE client=?) AND state="pending" AND (recipient<>? OR ? IS NULL)', [(int) field('id'), $email, $email]);
+                $clientId = (int) field('id');
+                $email = customerEmails(field('email'));
+                query('UPDATE clients SET email=? WHERE id=?', [$email, $clientId]);
+                cancelRemovedMailJobs($clientId, $email);
                 redirectTo('?clients');
             }
             if ($operation === 'mail_settings') {
@@ -149,23 +155,28 @@ if ($public) {
                     field('month'),
                     $newPaid,
                 ]);
-                if ($changed->rowCount() && $newPaid) {
-                    query('INSERT OR IGNORE INTO mail_jobs(loan,month,kind,due_date,recipient) SELECT p.loan,p.month,?,p.month,c.email FROM payments p JOIN loans l ON l.id=p.loan JOIN clients c ON c.id=l.client JOIN mail_settings s ON s.id=1 AND s.enabled=1 WHERE p.loan=? AND p.month=? AND c.email IS NOT NULL', ['paid', (int) field('id'), field('month')]);
-                    $mailJobId = query('SELECT id FROM mail_jobs WHERE loan=? AND month=? AND kind="paid" AND state="pending"', [(int) field('id'), field('month')])->fetchColumn();
-                    if ($mailJobId) {
-                        deliverMailJobs((int) $mailJobId);
+                if ($changed->rowCount() && $newPaid && !empty(mailSettings()['enabled'])) {
+                    foreach (queuePaymentMailJobs((int) field('id'), field('month'), 'paid') as $mailJobId) {
+                        deliverMailJobs($mailJobId);
                     }
                 }
                 if ($changed->rowCount() && !$newPaid) {
-                    query('DELETE FROM mail_jobs WHERE loan=? AND month=? AND kind="paid"', [(int) field('id'), field('month')]);
+                    query(
+                        'UPDATE mail_jobs SET state="cancelled" WHERE loan=? AND month=? AND state="pending" AND (kind="paid" OR kind LIKE "paid#%")',
+                        [(int) field('id'), field('month')]
+                    );
                 }
                 redirectTo('?loan=' . (int) field('id'));
             }
             if ($operation === 'notify') {
                 $id = (int) field('id');
                 $month = field('month');
-                sendManualPaymentNotice($id, $month);
-                redirectTo('?loan=' . $id . '&notified=' . rawurlencode($month) . '#p-' . rawurlencode($month));
+                [$sent, $failed] = sendManualPaymentNotice($id, $month);
+                redirectTo('?loan=' . $id . '&sent=' . $sent . '&failed=' . $failed . '#p-' . rawurlencode($month));
+            }
+            if ($operation === 'resend_mail') {
+                $sent = resendMailJob((int) field('job_id'));
+                redirectTo('?mail_logs&result=' . ($sent ? 'sent' : 'failed'));
             }
             if ($operation === 'save') {
                 $id = saveLoanFromForm();
@@ -241,14 +252,26 @@ elseif ($admin && (isset($_GET['new']) || ($loan && isset($_GET['edit'])))):
     }
     $view = 'loan-form.php';
 elseif ($loan):
-    if ($admin && isset($_GET['notified']) && is_string($_GET['notified'])) {
-        $notice = 'Payment notice sent to the client.';
+    if ($admin && isset($_GET['sent'])) {
+        $notice = (int) $_GET['sent'] . ' email(s) sent. ' . (int) ($_GET['failed'] ?? 0) . ' failed. Check Email logs for details.';
     }
     $payments = query(
         'SELECT p.*, d.mime, d.remarks FROM payments p LEFT JOIN payment_details d USING(loan,month) WHERE p.loan=? AND p.scheduled=1 ORDER BY p.month',
         [$loan['id']],
     )->fetchAll();
     $view = 'statement.php';
+elseif ($admin && isset($_GET['mail_logs'])):
+    $before = filter_var($_GET['before'] ?? null, FILTER_VALIDATE_INT);
+    $before = $before !== false && $before > 0 ? $before : null;
+    $mailLogs = query(
+        'SELECT j.*,l.title,c.name FROM mail_jobs j JOIN loans l ON l.id=j.loan JOIN clients c ON c.id=l.client WHERE (? IS NULL OR j.id<?) ORDER BY j.id DESC LIMIT 101',
+        [$before, $before]
+    )->fetchAll();
+    $hasMoreMailLogs = count($mailLogs) > 100;
+    if ($hasMoreMailLogs) {
+        array_pop($mailLogs);
+    }
+    $view = 'mail-logs.php';
 elseif (isset($_GET['clients'])):
     $clients = query(
         'SELECT c.*,count(l.id) loans FROM clients c LEFT JOIN loans l ON l.client=c.id GROUP BY c.id ORDER BY c.name,c.id',

@@ -13,6 +13,48 @@ function customerEmail(string $value): ?string
     return $value;
 }
 
+function customerEmails(string $value): ?string
+{
+    if (trim($value) === '') {
+        return null;
+    }
+    $parts = explode(',', $value);
+    if (count($parts) > 10) {
+        throw new DomainException('Use no more than 10 notification email addresses.');
+    }
+    $emails = [];
+    foreach ($parts as $part) {
+        $email = customerEmail($part);
+        if ($email === null) {
+            throw new DomainException('Separate valid email addresses with commas.');
+        }
+        $key = strtolower($email);
+        if (!isset($emails[$key])) {
+            $emails[$key] = $email;
+        }
+    }
+    return implode(', ', array_values($emails));
+}
+
+function emailRecipients(?string $value): array
+{
+    $emails = customerEmails($value ?? '');
+    return $emails === null ? [] : explode(', ', $emails);
+}
+
+function cancelRemovedMailJobs(int $clientId, ?string $emails): void
+{
+    $recipients = array_map('strtolower', emailRecipients($emails));
+    foreach (query(
+        'SELECT id,recipient FROM mail_jobs WHERE state="pending" AND loan IN (SELECT id FROM loans WHERE client=?)',
+        [$clientId]
+    )->fetchAll() as $job) {
+        if (!in_array(strtolower($job['recipient']), $recipients, true)) {
+            query('UPDATE mail_jobs SET state="cancelled" WHERE id=?', [$job['id']]);
+        }
+    }
+}
+
 function mailSettings(): ?array
 {
     return query('SELECT * FROM mail_settings WHERE id=1')->fetch() ?: null;
@@ -40,6 +82,38 @@ function saveMailSettings(array $input): void
     ]);
 }
 
+function queuePaymentMailJobs(int $loanId, string $month, string $base): array
+{
+    $payment = query(
+        'SELECT p.loan,p.month,l.payment_day,c.email FROM payments p JOIN loans l ON l.id=p.loan JOIN clients c ON c.id=l.client WHERE p.loan=? AND p.month=? AND p.scheduled=1',
+        [$loanId, $month]
+    )->fetch();
+    if (!$payment) {
+        throw new DomainException('This payment is no longer on the schedule.');
+    }
+    $recipients = emailRecipients($payment['email']);
+    $due = $payment['payment_day'] === null
+        ? $month
+        : dueDate($month, (int) $payment['payment_day']);
+    $ids = [];
+    foreach ($recipients as $recipient) {
+        $kind = $base === 'reminder'
+            ? 'reminder#' . hash('sha256', strtolower($recipient))
+            : $base . '#' . bin2hex(random_bytes(8));
+        query(
+            'INSERT OR IGNORE INTO mail_jobs(loan,month,kind,due_date,recipient,created_at) VALUES(?,?,?,?,?,CURRENT_TIMESTAMP)',
+            [$loanId, $month, $kind, $due, $recipient]
+        );
+        $id = query('SELECT id FROM mail_jobs WHERE loan=? AND month=? AND kind=?', [
+            $loanId, $month, $kind,
+        ])->fetchColumn();
+        if ($id) {
+            $ids[] = (int) $id;
+        }
+    }
+    return $ids;
+}
+
 function queueDueReminders(): void
 {
     $settings = mailSettings();
@@ -48,13 +122,12 @@ function queueDueReminders(): void
     }
     $today = new DateTimeImmutable('today');
     $target = $today->modify('+' . $settings['reminder_days'] . ' days')->format('Y-m-d');
-    foreach (query('SELECT p.loan,p.month,l.payment_day,c.email FROM payments p JOIN loans l ON l.id=p.loan JOIN clients c ON c.id=l.client WHERE p.scheduled=1 AND p.paid=0 AND c.email IS NOT NULL')->fetchAll() as $row) {
-        if ($row['payment_day'] === null || dueDate($row['month'], (int) $row['payment_day']) !== $target) {
-            continue;
+    foreach (query(
+        'SELECT p.loan,p.month,l.payment_day,c.email FROM payments p JOIN loans l ON l.id=p.loan JOIN clients c ON c.id=l.client WHERE p.scheduled=1 AND p.paid=0 AND c.email IS NOT NULL'
+    )->fetchAll() as $row) {
+        if ($row['payment_day'] !== null && dueDate($row['month'], (int) $row['payment_day']) === $target) {
+            queuePaymentMailJobs((int) $row['loan'], $row['month'], 'reminder');
         }
-        query('INSERT OR IGNORE INTO mail_jobs(loan,month,kind,due_date,recipient) VALUES(?,?,?,?,?)', [
-            $row['loan'], $row['month'], 'reminder', $target, $row['email'],
-        ]);
     }
 }
 
@@ -172,26 +245,32 @@ function paymentEmailContent(array $payment): array
     return [$subject, $plain, $html];
 }
 
-function sendManualPaymentNotice(int $loanId, string $month): void
+function sendManualPaymentNotice(int $loanId, string $month): array
 {
     $settings = mailSettings();
     if (!$settings || !$settings['enabled']) {
         throw new DomainException('Enable email notifications in Email settings first.');
     }
-    $payment = query('SELECT p.*,l.title,l.payment_day,c.name,c.email FROM payments p JOIN loans l ON l.id=p.loan JOIN clients c ON c.id=l.client WHERE p.loan=? AND p.month=? AND p.scheduled=1', [$loanId, $month])->fetch();
+    $payment = query(
+        'SELECT p.paid,c.email FROM payments p JOIN loans l ON l.id=p.loan JOIN clients c ON c.id=l.client WHERE p.loan=? AND p.month=? AND p.scheduled=1',
+        [$loanId, $month]
+    )->fetch();
     if (!$payment) {
         throw new DomainException('This payment is no longer on the schedule.');
     }
     if (!$payment['email']) {
         throw new DomainException('Add an email address for this client first.');
     }
-    [$subject, $plain, $html] = paymentEmailContent($payment);
-    try {
-        smtpSend($settings, $payment['email'], $subject, $plain, $html);
-    } catch (RuntimeException $error) {
-        error_log('Manual billing email failed: ' . $error->getMessage());
-        throw new DomainException('The email could not be sent. Check the SMTP settings and try again.');
+    $base = $payment['paid'] ? 'manual-paid' : 'manual-reminder';
+    $jobs = queuePaymentMailJobs($loanId, $month, $base);
+    if (!$jobs) {
+        throw new DomainException('Add an email address for this client first.');
     }
+    $sent = 0;
+    foreach ($jobs as $jobId) {
+        $sent += deliverMailJobs($jobId);
+    }
+    return [$sent, count($jobs) - $sent];
 }
 
 function deliverMailJobs(?int $jobId = null): int
@@ -201,21 +280,51 @@ function deliverMailJobs(?int $jobId = null): int
         return 0;
     }
     $sent = 0;
-    foreach (query('SELECT j.*,l.title,c.name,p.cents,p.paid,p.scheduled,l.payment_day FROM mail_jobs j JOIN loans l ON l.id=j.loan JOIN clients c ON c.id=l.client JOIN payments p ON p.loan=j.loan AND p.month=j.month WHERE j.state="pending" AND j.attempts<5 AND (? IS NULL OR j.id=?) ORDER BY j.id LIMIT 50', [$jobId, $jobId])->fetchAll() as $job) {
-        if ($job['kind'] === 'reminder' && ($job['paid'] || !$job['scheduled'] || dueDate($job['month'], (int) $job['payment_day']) !== $job['due_date'])) {
+    foreach (query(
+        'SELECT j.*,l.title,c.name,p.cents,p.paid,p.scheduled,l.payment_day FROM mail_jobs j JOIN loans l ON l.id=j.loan JOIN clients c ON c.id=l.client JOIN payments p ON p.loan=j.loan AND p.month=j.month WHERE j.state="pending" AND j.attempts<5 AND (? IS NULL OR j.id=?) ORDER BY j.id LIMIT 50',
+        [$jobId, $jobId]
+    )->fetchAll() as $job) {
+        $kind = $job['kind'];
+        $isReminder = $kind === 'reminder' || str_starts_with($kind, 'reminder#');
+        if ($isReminder && ($job['paid'] || !$job['scheduled'] || $job['payment_day'] === null || dueDate($job['month'], (int) $job['payment_day']) !== $job['due_date'])) {
             query('UPDATE mail_jobs SET state="cancelled" WHERE id=?', [$job['id']]);
             continue;
         }
-        $job['paid'] = $job['kind'] === 'paid';
+        $job['paid'] = $kind === 'paid'
+            || str_starts_with($kind, 'paid#')
+            || str_starts_with($kind, 'manual-paid#');
         [$subject, $body, $html] = paymentEmailContent($job);
         try {
             smtpSend($settings, $job['recipient'], $subject, $body, $html);
-            query('UPDATE mail_jobs SET state="sent" WHERE id=?', [$job['id']]);
+            query(
+                'UPDATE mail_jobs SET state="sent",last_attempt_at=CURRENT_TIMESTAMP,sent_at=CURRENT_TIMESTAMP,last_error=NULL WHERE id=?',
+                [$job['id']]
+            );
             $sent++;
         } catch (Throwable $error) {
             error_log('Billing email delivery failed: ' . $error->getMessage());
-            query('UPDATE mail_jobs SET attempts=attempts+1 WHERE id=?', [$job['id']]);
+            query(
+                'UPDATE mail_jobs SET attempts=attempts+1,last_attempt_at=CURRENT_TIMESTAMP,last_error=? WHERE id=?',
+                [substr($error->getMessage(), 0, 500), $job['id']]
+            );
         }
     }
     return $sent;
+}
+
+function resendMailJob(int $jobId): bool
+{
+    $settings = mailSettings();
+    if (!$settings || !$settings['enabled']) {
+        throw new DomainException('Enable email notifications in Email settings first.');
+    }
+    $job = query(
+        'SELECT id FROM mail_jobs WHERE id=? AND state="pending" AND attempts>0',
+        [$jobId]
+    )->fetch();
+    if (!$job) {
+        throw new DomainException('This email is no longer available for resend.');
+    }
+    query('UPDATE mail_jobs SET attempts=0,last_error=NULL WHERE id=?', [$jobId]);
+    return deliverMailJobs($jobId) === 1;
 }
