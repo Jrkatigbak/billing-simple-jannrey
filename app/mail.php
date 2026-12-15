@@ -263,6 +263,9 @@ function sendManualPaymentNotice(int $loanId, string $month): array
     }
     $base = $payment['paid'] ? 'manual-paid' : 'manual-reminder';
     $jobs = queuePaymentMailJobs($loanId, $month, $base);
+    if (!$jobs) {
+        throw new DomainException('Add an email address for this client first.');
+    }
     $sent = 0;
     foreach ($jobs as $jobId) {
         $sent += deliverMailJobs($jobId);
