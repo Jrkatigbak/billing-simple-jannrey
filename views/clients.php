@@ -7,8 +7,9 @@
             <input required name="name" maxlength="120" placeholder="Full name">
         </label>
         <label>
-            Customer email (optional)
-            <input type="email" name="email" maxlength="254" placeholder="name@example.com">
+            Notification emails (optional)
+            <input type="text" name="email" maxlength="2600" placeholder="first@example.com, second@example.com">
+            <small>Separate up to 10 addresses with commas.</small>
         </label>
         <button class="primary">Add client</button>
     </form>
@@ -32,8 +33,9 @@
                     <?php renderFormFields('client_email'); ?>
                     <input type="hidden" name="id" value="<?= $clientRow['id'] ?>">
                     <label>
-                        Notification email
-                        <input type="email" name="email" maxlength="254" value="<?= escapeHtml($clientRow['email'] ?? '') ?>" placeholder="name@example.com">
+                        Notification emails
+                        <input type="text" name="email" maxlength="2600" value="<?= escapeHtml($clientRow['email'] ?? '') ?>" placeholder="first@example.com, second@example.com">
+                        <small>Separate up to 10 addresses with commas.</small>
                     </label>
                     <button>Save email</button>
                 </form>
