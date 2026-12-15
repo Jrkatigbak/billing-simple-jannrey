@@ -1,0 +1,21 @@
+name: PHP checks
+
+on:
+  push:
+    branches:
+      - feature/multi-email-logs
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_sqlite
+      - name: Check PHP syntax
+        run: find . -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: Test email notifications
+        run: php tests/mail.php
