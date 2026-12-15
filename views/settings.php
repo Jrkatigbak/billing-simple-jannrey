@@ -28,6 +28,11 @@
             <input required type="email" name="sender" value="<?= escapeHtml($mailSettings['sender'] ?? '') ?>">
         </label>
         <label>
+            Public billing URL
+            <input type="url" name="public_url" maxlength="512" value="<?= escapeHtml(($mailSettings['public_url'] ?? '') ?: (currentBillingBaseUrl() ?? '')) ?>" placeholder="https://billing.example.com/">
+            <small>Use the address of your borrower statement. Email buttons open each loan's shareable link.</small>
+        </label>
+        <label>
             Send reminder this many days before payment
             <input required type="number" min="0" max="30" name="reminder_days" value="<?= escapeHtml($mailSettings['reminder_days'] ?? '3') ?>">
         </label>
