@@ -16,7 +16,7 @@ if ((int) $db->query('PRAGMA user_version')->fetchColumn() !== 5) {
     throw new RuntimeException('Schema did not upgrade.');
 }
 $job = $db->query('SELECT recipient,state,created_at FROM mail_jobs WHERE id=1')->fetch();
-if ($job['recipient'] !== 'client@example.com' || $job['state'] !== 'sent' || $job['created_at'] === null) {
+if ($job['recipient'] !== 'client@example.com' || $job['state'] !== 'sent' || $job['created_at'] !== null) {
     throw new RuntimeException('Existing email history was changed during upgrade.');
 }
 echo "Existing email jobs preserved during migration.\n";
