@@ -8,11 +8,9 @@ function db(): PDO
         return $db;
     }
     $home = getenv('HOME') ?: sys_get_temp_dir();
-    if (function_exists('posix_getpwuid')) {
+    if (!is_writable($home) && function_exists('posix_getpwuid')) {
         $owner = posix_getpwuid(fileowner(__FILE__));
-        if (is_array($owner) && isset($owner['dir']) && is_writable($owner['dir'])) {
-            $home = $owner['dir'];
-        }
+        $home = $owner['dir'] ?? $home;
     }
     $dir = getenv('BILLING_DATA_DIR') ?: $home .
         '/.local/share/billing-simple-' .
