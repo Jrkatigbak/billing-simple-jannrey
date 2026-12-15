@@ -100,7 +100,6 @@ function db(): PDO
                 $db->exec('ALTER TABLE mail_jobs ADD COLUMN last_attempt_at TEXT');
                 $db->exec('ALTER TABLE mail_jobs ADD COLUMN sent_at TEXT');
                 $db->exec('ALTER TABLE mail_jobs ADD COLUMN last_error TEXT');
-                $db->exec('UPDATE mail_jobs SET created_at=CURRENT_TIMESTAMP');
                 $db->exec('CREATE INDEX IF NOT EXISTS mail_jobs_status_idx ON mail_jobs(state,attempts,id)');
                 $db->exec('PRAGMA user_version=5');
             }
