@@ -109,6 +109,19 @@ function db(): PDO
             throw $error;
         }
     }
+    if ((int) $db->query('PRAGMA user_version')->fetchColumn() === 5) {
+        $db->exec('BEGIN IMMEDIATE');
+        try {
+            if ((int) $db->query('PRAGMA user_version')->fetchColumn() === 5) {
+                $db->exec('ALTER TABLE mail_settings ADD COLUMN public_url TEXT');
+                $db->exec('PRAGMA user_version=6');
+            }
+            $db->exec('COMMIT');
+        } catch (Throwable $error) {
+            $db->exec('ROLLBACK');
+            throw $error;
+        }
+    }
     return $db;
 }
 
